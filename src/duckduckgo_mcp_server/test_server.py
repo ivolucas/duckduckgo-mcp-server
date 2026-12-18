@@ -964,10 +964,10 @@ class TestParseModes(unittest.TestCase):
 
     def test_markdown_mode_preserves_structure(self):
         md = _html_to_text(_ARTICLE_HTML, "markdown")
-        self.assertIn("# Primary Title", md)
+        self.assertRegex(md, r"(?m)^#+ Primary Title")
         self.assertIn("[a link](https://ex.com/more)", md)
-        self.assertIn("- First item", md)
-        self.assertIn("- Second item", md)
+        self.assertRegex(md, r"(?m)^[-*] First item")
+        self.assertRegex(md, r"(?m)^[-*] Second item")
         self.assertIn("```", md)
         self.assertIn("code_sample()", md)
         self.assertNotIn("Site Nav", md)
@@ -1227,6 +1227,30 @@ class TestToolPrefix(unittest.TestCase):
         first = out.split("\n\n")[0]
         self.assertIn("web_fetch_content", first)
         self.assertIn("web_grep_content", first)
+
+
+class TestReadableMarkdown(unittest.TestCase):
+    TABLE_HTML = (
+        "<html><body><article><h1>King</h1><p>"
+        + "A long paragraph about the king and his reign. " * 8
+        + "</p><table><tr><th>Spouse</th><td>Matilda</td></tr>"
+        "<tr><th>Issue</th><td>Urraca, Sancho</td></tr></table></article></body></html>"
+    )
+
+    def test_tables_keep_label_and_value_together(self):
+        md = _html_to_text(self.TABLE_HTML, "markdown")
+        self.assertRegex(md, r"Spouse\s*\|\s*Matilda")
+        self.assertRegex(md, r"Issue\s*\|\s*Urraca, Sancho")
+
+    def test_falls_back_to_builtin_converter_when_readable_fails(self):
+        with patch("duckduckgo_mcp_server.server._readable_markdown", return_value=None):
+            md = _html_to_text(_ARTICLE_HTML, "markdown")
+        self.assertIn("# Primary Title", md)
+        self.assertIn("- First item", md)
+
+    def test_returns_none_on_empty_extraction(self):
+        from duckduckgo_mcp_server.server import _readable_markdown
+        self.assertIsNone(_readable_markdown(""))
 
 
 class TestWebContentFetcherErrors(unittest.TestCase):

@@ -873,16 +873,45 @@ def _html_to_markdown(root) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
+def _readable_markdown(html: str) -> Optional[str]:
+    """Markdown via Readability (readabilipy) + markdownify, the same pipeline as
+    mcp-server-fetch: tables stay tables, boilerplate is dropped. Returns None if
+    the libraries are missing or nothing could be extracted."""
+    try:
+        import markdownify
+        import readabilipy.simple_json
+    except ImportError:
+        return None
+    try:
+        simplified = readabilipy.simple_json.simple_json_from_html_string(
+            html, use_readability=True
+        )
+        content = simplified.get("content")
+        if not content:
+            return None
+        markdown = markdownify.markdownify(content, heading_style=markdownify.ATX)
+    except Exception:
+        return None
+    return markdown.strip() or None
+
+
 def _html_to_text(html: str, mode: str = "text") -> str:
     """Parse HTML into LLM-friendly text.
 
     Modes:
       - text (default): historical behavior. Strip chrome, collapse whitespace.
       - main: keep only the primary article/main content, then collapse.
-      - markdown: primary content as lightweight markdown (headings, lists, links).
+      - markdown: primary content as markdown (headings, lists, tables, links), via
+        readabilipy + markdownify, falling back to a lightweight built-in converter.
     """
     if mode not in SUPPORTED_PARSE_MODES:
         raise ValueError(f"Unknown parse mode '{mode}'. Supported: {SUPPORTED_PARSE_MODES}")
+    if mode == "markdown":
+        readable = _readable_markdown(html)
+        if readable:
+            return readable
+        # Fall through to the built-in converter if readabilipy/markdownify are
+        # unavailable or could not extract anything.
     soup = BeautifulSoup(html, "html.parser")
     if mode == "text":
         _strip_chrome(soup, _TEXT_CHROME_TAGS)
@@ -1120,7 +1149,8 @@ class WebContentFetcher:
                 else:  # auto
                     html = await self._fetch_auto(url, ctx)
 
-                text = _html_to_text(html, effective_mode)
+                # readabilipy may start a Node subprocess; keep it off the event loop.
+                text = await asyncio.to_thread(_html_to_text, html, effective_mode)
                 if cache_key is not None:
                     self.cache.set(cache_key, text)
             else:

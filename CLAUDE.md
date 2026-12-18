@@ -78,6 +78,7 @@ Environment variables read at startup (not per-request):
 - `mcp[cli]>=2.1.1,<3` (`MCPServer` API; v1's `mcp.server.fastmcp` no longer exists)
 - `httpx>=0.28.1` + `httpcore>=1.0.8` (async HTTP client; httpcore 1.0.8+ required for Python 3.14)
 - `beautifulsoup4` (HTML parsing)
+- `readabilipy` + `markdownify` (`parse_mode=markdown`: Readability extraction and markdown conversion, same pipeline as mcp-server-fetch; falls back to the built-in converter if unavailable; Node.js on PATH gives the best extraction)
 - Dev: `pytest`, `pytest-asyncio`, `anyio`
 - Build system: `hatchling`
 - Package manager: `uv`
