@@ -46,7 +46,7 @@ The server is split into focused modules under `src/duckduckgo_mcp_server/`. `se
 
 - **`search.py`** — **`DuckDuckGoSearcher`**: scrapes DuckDuckGo's HTML endpoint (`html.duckduckgo.com/html`) via POST requests (the curl backend uses GET, see below). Parses results with BeautifulSoup. Handles SafeSearch (`kp` param) and region (`kl` param). `search_types.py` has `SearchResult` and `SafeSearchMode`.
 - **`fetcher.py`** — **`WebContentFetcher`**: fetches URLs, extracts text, returns pages in `max_length` chunks. Parsed pages live in an in-memory `TTLCache`. Output carries guidance for small models: a truncation notice at the top naming the next `start_index`, a flag for identical repeat requests (`_served` cache), and an explanation for an out-of-range `start_index`. `grep_content` searches the cached text (literal and whitespace-flexible by default, regex fallback) and returns snippets with offsets.
-- **`parsing.py`** — HTML to `text` / `main` / `markdown`. Markdown goes through `readabilipy` + `markdownify` (`_readable_markdown`, same pipeline as mcp-server-fetch) and falls back to the built-in converter.
+- **`parsing.py`** — HTML to `text` / `main` / `markdown`. Markdown goes through `_readable_markdown`: `trafilatura` first, then Readability (`readabilipy` + `markdownify`, optional `[readability]` extra, only if Node.js is on PATH), then the built-in converter; extractor output always passes `_sanitize_markdown_links` (drops non-http(s) link schemes).
 - **`security.py`** — SSRF guard (`_validate_public_url`) and redirect limits.
 - **`ratelimit.py`** — `RateLimiter` (sliding window, default), `TokenBucketLimiter`, `HostRateLimiter`; HTTP 429 honors `Retry-After` and retries once. Cache hits skip the fetch limiter.
 - **`cache.py`** — `TTLCache` (TTL + LRU) and cache-key helpers.
@@ -86,7 +86,7 @@ Environment variables read at startup (not per-request):
 - `mcp[cli]>=2.1.1,<3` (`MCPServer` API; v1's `mcp.server.fastmcp` no longer exists)
 - `httpx>=0.28.1` + `httpcore>=1.0.8` (async HTTP client; httpcore 1.0.8+ required for Python 3.14)
 - `beautifulsoup4` (HTML parsing)
-- `readabilipy` + `markdownify` (`parse_mode=markdown`: Readability extraction and markdown conversion, same pipeline as mcp-server-fetch; falls back to the built-in converter if unavailable; Node.js on PATH gives the best extraction)
+- `trafilatura` (`parse_mode=markdown` main-content extraction; pure Python). Optional `[readability]` extra: `readabilipy` + `markdownify` (needs Node.js). Falls back to the built-in converter if nothing useful is extracted
 - Dev: `pytest`, `pytest-asyncio`, `anyio`
 - Build system: `hatchling`
 - Package manager: `uv`

@@ -1,5 +1,6 @@
 """HTML to text/markdown extraction for fetched pages."""
 import re
+import shutil
 import urllib.parse
 from typing import Optional
 
@@ -144,10 +145,38 @@ def _html_to_markdown(root) -> str:
     return re.sub(r"\n{3,}", "\n\n", text).strip()
 
 
-def _readable_markdown(html: str) -> Optional[str]:
-    """Markdown via Readability (readabilipy) + markdownify, the same pipeline as
-    mcp-server-fetch: tables stay tables, boilerplate is dropped. Returns None if
-    the libraries are missing or nothing could be extracted."""
+# Extracted markdown shorter than this is treated as a failed extraction.
+_MIN_READABLE_CHARS = 200
+
+
+def _trafilatura_markdown(html: str) -> Optional[str]:
+    """Main-content markdown via trafilatura (pure Python, tables/links/headings kept)."""
+    try:
+        import trafilatura
+    except ImportError:
+        return None
+    try:
+        return trafilatura.extract(
+            html,
+            output_format="markdown",
+            include_tables=True,
+            include_links=True,
+            include_formatting=True,
+            favor_recall=True,
+        )
+    except Exception:
+        return None
+
+
+def _readability_markdown(html: str) -> Optional[str]:
+    """Markdown via Mozilla's Readability (readabilipy) + markdownify.
+
+    Optional (``pip install 'duckduckgo-mcp-server[readability]'``) and only used
+    when Node.js is on PATH: without Node, readabilipy falls back to a noisy
+    pure-Python mode that is worse than the built-in converter.
+    """
+    if shutil.which("node") is None:
+        return None
     try:
         import markdownify
         import readabilipy.simple_json
@@ -160,10 +189,43 @@ def _readable_markdown(html: str) -> Optional[str]:
         content = simplified.get("content")
         if not content:
             return None
-        markdown = markdownify.markdownify(content, heading_style=markdownify.ATX)
+        return markdownify.markdownify(content, heading_style=markdownify.ATX)
     except Exception:
         return None
-    return markdown.strip() or None
+
+
+_MD_LINK_RE = re.compile(r"(!?)\[([^\]]*)\]\(\s*(<[^>]*>|[^\s)]*)([^)]*)\)")
+
+
+def _sanitize_markdown_links(markdown: str) -> str:
+    """Drop links whose scheme is not http(s) (javascript:, data:, vbscript:, ...).
+
+    Extractor output is trusted less than our own converter: a page can put any
+    href in the markdown a model will read. Relative and #fragment links are kept;
+    an unsafe link is reduced to its label.
+    """
+
+    def check(match):
+        bang, label, target, _rest = match.groups()
+        href = re.sub(r"[\x00-\x20]", "", target.strip("<>"))
+        scheme = urllib.parse.urlsplit(href).scheme.lower()
+        if scheme in ("", "http", "https"):
+            return match.group(0)
+        return label
+
+    return _MD_LINK_RE.sub(check, markdown)
+
+
+def _readable_markdown(html: str) -> Optional[str]:
+    """Best available main-content markdown, or None to use the built-in converter.
+
+    Tries trafilatura first, then Readability (if installed and Node is available).
+    """
+    for extract in (_trafilatura_markdown, _readability_markdown):
+        markdown = _sanitize_markdown_links((extract(html) or "").strip())
+        if len(markdown) >= _MIN_READABLE_CHARS:
+            return markdown
+    return None
 
 
 def _html_to_text(html: str, mode: str = "text") -> str:
@@ -173,7 +235,7 @@ def _html_to_text(html: str, mode: str = "text") -> str:
       - text (default): historical behavior. Strip chrome, collapse whitespace.
       - main: keep only the primary article/main content, then collapse.
       - markdown: primary content as markdown (headings, lists, tables, links), via
-        readabilipy + markdownify, falling back to a lightweight built-in converter.
+        trafilatura (then Readability if installed), falling back to a lightweight built-in converter.
     """
     if mode not in SUPPORTED_PARSE_MODES:
         raise ValueError(f"Unknown parse mode '{mode}'. Supported: {SUPPORTED_PARSE_MODES}")

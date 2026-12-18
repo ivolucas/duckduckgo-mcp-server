@@ -1241,6 +1241,57 @@ class TestReadableMarkdown(unittest.TestCase):
         self.assertIsNone(_readable_markdown(""))
 
 
+class TestReadableMarkdownExtractors(unittest.TestCase):
+    LONG = "A long sentence about the topic that fills the article nicely. " * 8
+
+    def _page(self, links):
+        return f"<html><body><article><h1>Title</h1><p>{self.LONG} {links}</p></article></body></html>"
+
+    def test_extractor_output_drops_unsafe_link_schemes(self):
+        html = self._page(
+            '<a href="javascript:alert(1)">js</a> <a href="data:text/html,x">data</a> '
+            '<a href="java&#10;script:alert(1)">obf</a> <a href="https://ok.example/p">fine</a> '
+            '<a href="/relative">rel</a>'
+        )
+        md = _html_to_text(html, "markdown")
+        self.assertNotIn("javascript:", md)
+        self.assertNotIn("data:text", md)
+        self.assertNotIn("script:", md)
+        self.assertIn("[fine](https://ok.example/p)", md)
+        self.assertIn("js", md)  # the label survives
+
+    def test_sanitizer_keeps_http_relative_and_fragment_links(self):
+        from duckduckgo_mcp_server.parsing import _sanitize_markdown_links
+        text = "[a](https://x.example/p \"T\") [b](/rel) [c](#frag) [d](javascript:x) ![i](data:image/png;base64,AA)"
+        out = _sanitize_markdown_links(text)
+        self.assertIn("[a](https://x.example/p \"T\")", out)
+        self.assertIn("[b](/rel)", out)
+        self.assertIn("[c](#frag)", out)
+        self.assertNotIn("javascript:", out)
+        self.assertNotIn("data:image", out)
+
+    def test_extractor_order_and_fallbacks(self):
+        from duckduckgo_mcp_server import parsing
+        long_md = "x" * 300
+        with patch.object(parsing, "_trafilatura_markdown", return_value=long_md), patch.object(
+            parsing, "_readability_markdown", side_effect=AssertionError("must not run")
+        ):
+            self.assertEqual(parsing._readable_markdown("<html/>"), long_md)
+        with patch.object(parsing, "_trafilatura_markdown", return_value="too short"), patch.object(
+            parsing, "_readability_markdown", return_value=long_md
+        ):
+            self.assertEqual(parsing._readable_markdown("<html/>"), long_md)
+        with patch.object(parsing, "_trafilatura_markdown", return_value=None), patch.object(
+            parsing, "_readability_markdown", return_value=None
+        ):
+            self.assertIsNone(parsing._readable_markdown("<html/>"))
+
+    def test_readability_is_skipped_without_node(self):
+        from duckduckgo_mcp_server import parsing
+        with patch("duckduckgo_mcp_server.parsing.shutil.which", return_value=None):
+            self.assertIsNone(parsing._readability_markdown("<html><body>x</body></html>"))
+
+
 class TestWebContentFetcherErrors(unittest.TestCase):
     def test_fetch_returns_error_on_timeout(self):
         for backend in _FETCH_BACKENDS_FOR_TESTING:
