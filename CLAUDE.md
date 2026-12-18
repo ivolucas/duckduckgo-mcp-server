@@ -50,7 +50,7 @@ Single-module server in `src/duckduckgo_mcp_server/server.py` with these main cl
 - **`TTLCache`** — TTL + LRU cache used by `fetch_content`. Disabled when TTL or max entries is 0.
 - **`LinkRegistry`** — In-memory LRU map behind `ref://<id>` tokens (issue #43). Search output replaces URLs longer than `DDG_REF_URL_THRESHOLD` with tokens; `fetch_content` resolves them before the SSRF guard; `expand_link` returns the original. Shared module-level instance `links`.
 
-Three MCP tools are exposed: `search`, `fetch_content`, and `expand_link`.
+Four MCP tools are exposed: `search`, `fetch_content`, `grep_content` (regex/literal search over the cached page text, returning snippets with character offsets), and `expand_link`.
 
 ## Configuration
 

@@ -1074,6 +1074,73 @@ def _patch_backend_client(backend, *, get_return_value=None, get_side_effect=Non
     raise ValueError(f"no patcher for backend {backend!r}")
 
 
+class TestGrepContent(unittest.TestCase):
+    HTML = (
+        "<html><body><p>" + "x " * 200 + "The needle is here. "
+        + "y " * 200 + "Another NEEDLE appears. " + "z " * 50 + "</p></body></html>"
+    )
+
+    def _grep(self, fetcher, **kw):
+        kw.setdefault("pattern", "needle")
+        return asyncio.run(
+            fetcher.grep_content("https://example.com/page", ctx=DummyCtx(), **kw)
+        )
+
+    def test_finds_matches_with_offsets_and_downloads_once(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        calls = {"n": 0}
+
+        async def fake_httpx(url):
+            calls["n"] += 1
+            return self.HTML
+
+        with patch.object(fetcher, "_fetch_httpx", side_effect=fake_httpx):
+            out = self._grep(fetcher, context=20)
+            self._grep(fetcher, context=20)
+            asyncio.run(fetcher.fetch_and_parse("https://example.com/page", DummyCtx()))
+
+        self.assertEqual(calls["n"], 1)
+        self.assertIn("2 match(es)", out)  # case-insensitive by default
+        self.assertIn("The needle is here.", out)
+        self.assertIn("characters ", out)
+
+    def test_case_sensitive_and_no_match(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            out = self._grep(fetcher, pattern="NEEDLE", case_sensitive=True, context=10)
+            none = self._grep(fetcher, pattern="absent")
+        self.assertIn("1 match(es)", out)
+        self.assertIn("No matches", none)
+
+    def test_literal_by_default_regex_opt_in_and_bad_regex(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            literal = self._grep(fetcher, pattern="ne+dle")
+            rx = self._grep(fetcher, pattern="ne+dle", regex=True, context=5)
+            bad = self._grep(fetcher, pattern="(", regex=True)
+        self.assertIn("No matches", literal)
+        self.assertIn("2 match(es)", rx)
+        self.assertIn("invalid regex", bad)
+
+    def test_nearby_matches_merge_and_max_matches_limits_snippets(self):
+        html = "<html><body><p>" + "a b " * 5 + "hit " + "c d " * 5 + "hit " + "e f " * 400 + "hit</p></body></html>"
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=html)):
+            merged = self._grep(fetcher, pattern="hit", context=30)
+            capped = self._grep(fetcher, pattern="hit", context=5, max_matches=1)
+        self.assertIn("3 match(es)", merged)
+        self.assertIn("showing 2 snippet(s)", merged)
+        self.assertIn("showing 1 snippet(s)", capped)
+
+    def test_disabled_cache_and_empty_pattern_and_fetch_error(self):
+        off = WebContentFetcher(backend="httpx", allow_private_urls=True, cache_ttl=0)
+        self.assertIn("cache", self._grep(off))
+        on = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        self.assertIn("must not be empty", self._grep(on, pattern=""))
+        with patch.object(on, "_fetch_httpx", new=AsyncMock(side_effect=httpx.TimeoutException("t"))):
+            self.assertIn("timed out", self._grep(on))
+
+
 class TestWebContentFetcherErrors(unittest.TestCase):
     def test_fetch_returns_error_on_timeout(self):
         for backend in _FETCH_BACKENDS_FOR_TESTING:

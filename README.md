@@ -291,7 +291,35 @@ Cleaned and formatted text content from the webpage. The parsed full page is cac
 > with `DDG_ALLOW_PRIVATE_URLS=1` or `--allow-private-urls`. See
 > [SECURITY.md](SECURITY.md) for details.
 
-### 3. Link Expansion Tool
+### 3. Content Grep Tool
+
+```python
+async def grep_content(
+    url: str,
+    pattern: str,
+    regex: bool = False,
+    case_sensitive: bool = False,
+    context: int = 150,
+    max_matches: int = 10,
+    parse_mode: Optional[str] = None,
+) -> str
+```
+
+Searches the text of a page for a pattern instead of paginating through it. It uses the same in-memory cache as `fetch_content`, so a page that was already fetched is searched with no new download, and a page that was not is downloaded once and cached. Requires the cache to be enabled (`DDG_CACHE_TTL` and `DDG_CACHE_MAX_ENTRIES` above `0`).
+
+**Parameters:**
+- `url`: The page URL, or a `ref://<id>` token from search results
+- `pattern`: Text to look for, a literal string unless `regex` is true
+- `regex`: Treat `pattern` as a regular expression (default: `False`)
+- `case_sensitive`: Match case exactly (default: `False`)
+- `context`: Characters of surrounding text per match (default: `150`, max `1000`)
+- `max_matches`: Maximum snippets returned (default: `10`, max `50`); nearby matches are merged into one snippet
+- `parse_mode`: Same as `fetch_content`; it is part of the cache key, so it must match the mode used when fetching to reuse the cached page
+
+**Returns:**
+The total match count and snippets, each with its character offsets, so `fetch_content(start_index=...)` can read further around a match.
+
+### 4. Link Expansion Tool
 
 ```python
 async def expand_link(token: str) -> str

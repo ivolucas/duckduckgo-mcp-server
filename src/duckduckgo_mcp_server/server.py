@@ -1167,6 +1167,84 @@ class WebContentFetcher:
             return f"Error: An unexpected error occurred while fetching the webpage ({str(e)})"
 
 
+    async def grep_content(
+        self,
+        url: str,
+        pattern: str,
+        ctx: Context,
+        regex: bool = False,
+        case_sensitive: bool = False,
+        context: int = 150,
+        max_matches: int = 10,
+        parse_mode: Optional[str] = None,
+    ) -> str:
+        """Search a page's text for a pattern, returning snippets with offsets.
+
+        Uses the same in-memory cache as fetch_and_parse, so a page that was
+        already fetched is searched without a new download, and a page that was
+        not is downloaded once and cached for later fetch_content calls.
+        """
+        if not self.cache.enabled:
+            return (
+                "Error: grep_content needs the in-memory content cache, which is "
+                "disabled (DDG_CACHE_TTL or DDG_CACHE_MAX_ENTRIES is 0)."
+            )
+        if not pattern:
+            return "Error: pattern must not be empty."
+
+        if is_ref_token(url):
+            resolved = self.links.resolve(url)
+            if resolved is None:
+                return _unknown_ref_error(url)
+            url = resolved
+        effective_mode = (parse_mode if parse_mode is not None else self.default_parse_mode).lower()
+
+        flags = 0 if case_sensitive else re.IGNORECASE
+        try:
+            rx = re.compile(pattern if regex else re.escape(pattern), flags)
+        except re.error as e:
+            return f"Error: invalid regex ({e})"
+        context = max(0, min(int(context), 1000))
+        max_matches = max(1, min(int(max_matches), 50))
+
+        # Populate (or hit) the cache without returning any page text, then read
+        # the full parsed text back out of it.
+        result = await self.fetch_and_parse(
+            url, ctx, 0, 0, parse_mode=parse_mode
+        )
+        text = self.cache.get(
+            _content_cache_key(url, self.default_backend, effective_mode)
+        )
+        if text is None:
+            return result  # fetch_and_parse reported an error
+
+        total = 0
+        windows: list = []  # [start, end, matches_in_window]
+        for m in rx.finditer(text):
+            if m.end() == m.start():
+                continue
+            total += 1
+            start = max(0, m.start() - context)
+            end = min(len(text), m.end() + context)
+            if windows and start <= windows[-1][1]:
+                windows[-1][1] = max(windows[-1][1], end)
+                windows[-1][2] += 1
+            elif len(windows) < max_matches:
+                windows.append([start, end, 1])
+
+        if total == 0:
+            return f"No matches for {pattern!r} in {len(text)} characters of page text."
+
+        parts = [
+            f"{total} match(es) for {pattern!r} in {len(text)} characters; "
+            f"showing {len(windows)} snippet(s). Use fetch_content with "
+            "start_index set to a snippet's start offset to read more around it."
+        ]
+        for start, end, n in windows:
+            parts.append(f"--- characters {start}-{end} ({n} match(es)) ---\n{text[start:end]}")
+        return "\n\n".join(parts)
+
+
 # Initialize the MCP server
 mcp = MCPServer("ddg-search")
 
@@ -1363,6 +1441,34 @@ async def fetch_content(
     """
     return await fetcher.fetch_and_parse(
         url, ctx, start_index, max_length, backend=backend, parse_mode=parse_mode
+    )
+
+
+@mcp.tool()
+async def grep_content(
+    url: str,
+    pattern: str,
+    ctx: Context,
+    regex: bool = False,
+    case_sensitive: bool = False,
+    context: int = 150,
+    max_matches: int = 10,
+    parse_mode: Optional[str] = None,
+) -> str:
+    """Search the text of a webpage for a pattern and return matching snippets with their character offsets, instead of reading the page page by page. Reuses the fetch_content cache (downloads the page once if needed). Use this to find a specific fact in a long page, then call fetch_content with start_index set to a snippet's start offset to read more.
+
+    Args:
+        url: The page URL, or a ref://<id> token from search results.
+        pattern: Text to look for (a literal string unless regex is true).
+        regex: Treat pattern as a regular expression (default: false).
+        case_sensitive: Match case exactly (default: false).
+        context: Characters of surrounding text per match (default: 150, max 1000).
+        max_matches: Maximum snippets to return (default: 10, max 50).
+        parse_mode: Same as fetch_content; must match the mode used when fetching to reuse the cache.
+    """
+    return await fetcher.grep_content(
+        url, pattern, ctx, regex=regex, case_sensitive=case_sensitive,
+        context=context, max_matches=max_matches, parse_mode=parse_mode,
     )
 
 
