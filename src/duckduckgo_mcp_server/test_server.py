@@ -13,35 +13,23 @@ import httpx
 from starlette.routing import Route as StarletteRoute
 
 import duckduckgo_mcp_server.server
-from duckduckgo_mcp_server.server import _build_transport_security
-
-from duckduckgo_mcp_server.server import (
+from duckduckgo_mcp_server.backends import SUPPORTED_FETCH_BACKENDS
+from duckduckgo_mcp_server.cache import TTLCache, _content_cache_key, _normalize_cache_url
+from duckduckgo_mcp_server.config import _build_transport_security, _env_int, _resolve_ssl_verify
+from duckduckgo_mcp_server.fetcher import WebContentFetcher
+from duckduckgo_mcp_server.links import DEFAULT_REF_URL_THRESHOLD, LinkRegistry, is_ref_token
+from duckduckgo_mcp_server.parsing import SUPPORTED_PARSE_MODES, _html_to_text, _safe_markdown_href
+from duckduckgo_mcp_server.ratelimit import (
+    SUPPORTED_RATE_STRATEGIES,
+    HostRateLimiter,
     RateLimiter,
     TokenBucketLimiter,
-    HostRateLimiter,
-    TTLCache,
-    DuckDuckGoSearcher,
-    SafeSearchMode,
-    SearchResult,
-    SUPPORTED_FETCH_BACKENDS,
-    SUPPORTED_RATE_STRATEGIES,
-    WebContentFetcher,
-    BlockedURLError,
-    _validate_public_url,
-    _is_search_block,
-    _resolve_ssl_verify,
     _retry_after_seconds,
     make_rate_limiter,
-    LinkRegistry,
-    is_ref_token,
-    DEFAULT_REF_URL_THRESHOLD,
-    _normalize_cache_url,
-    _content_cache_key,
-    _html_to_text,
-    _env_int,
-    SUPPORTED_PARSE_MODES,
-    _safe_markdown_href,
 )
+from duckduckgo_mcp_server.search import DuckDuckGoSearcher, _is_search_block
+from duckduckgo_mcp_server.search_types import SafeSearchMode, SearchResult
+from duckduckgo_mcp_server.security import BlockedURLError, _validate_public_url
 
 try:
     import curl_cffi  # noqa: F401
@@ -241,7 +229,7 @@ class TestTTLCache(unittest.TestCase):
     def test_expired_entry_is_a_miss(self):
         cache = TTLCache(ttl_seconds=10, max_entries=8)
         cache.set("k", "v")
-        with patch("duckduckgo_mcp_server.server.time.monotonic", return_value=time.monotonic() + 11):
+        with patch("time.monotonic", return_value=time.monotonic() + 11):
             self.assertIsNone(cache.get("k"))
         self.assertEqual(len(cache), 0)
 
@@ -703,14 +691,14 @@ class TestDuckDuckGoSearcherBackend(unittest.TestCase):
     def test_empty_results_message_omits_hint_when_curl_installed(self):
         """When curl_cffi is available the 'install [browser]' hint is dropped."""
         searcher = DuckDuckGoSearcher()
-        with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=True):
+        with patch("duckduckgo_mcp_server.search._curl_cffi_available", return_value=True):
             message = searcher.format_results_for_llm([])
         self.assertIn("No results were found", message)
         self.assertNotIn("pip install", message)
 
     def test_empty_results_message_includes_hint_when_curl_missing(self):
         searcher = DuckDuckGoSearcher()
-        with patch("duckduckgo_mcp_server.server._curl_cffi_available", return_value=False):
+        with patch("duckduckgo_mcp_server.search._curl_cffi_available", return_value=False):
             message = searcher.format_results_for_llm([])
         self.assertIn("pip install 'duckduckgo-mcp-server[browser]'", message)
 
@@ -1203,22 +1191,22 @@ class TestFetchGuidanceNotices(unittest.TestCase):
 
 class TestToolPrefix(unittest.TestCase):
     def test_pf_prefixes_tool_names_once(self):
-        with patch("duckduckgo_mcp_server.server.TOOL_PREFIX", "web_"):
-            from duckduckgo_mcp_server.server import _pf
+        with patch("duckduckgo_mcp_server.naming.TOOL_PREFIX", "web_"):
+            from duckduckgo_mcp_server.naming import _pf
             out = _pf("call fetch_content or grep_content; web_expand_link, expand_link.")
         self.assertEqual(
             out, "call web_fetch_content or web_grep_content; web_expand_link, web_expand_link."
         )
 
     def test_pf_is_noop_without_prefix(self):
-        with patch("duckduckgo_mcp_server.server.TOOL_PREFIX", ""):
-            from duckduckgo_mcp_server.server import _pf
+        with patch("duckduckgo_mcp_server.naming.TOOL_PREFIX", ""):
+            from duckduckgo_mcp_server.naming import _pf
             self.assertEqual(_pf("use grep_content"), "use grep_content")
 
     def test_notices_use_prefixed_names(self):
         html = "<html><body><p>" + "word " * 100 + "</p></body></html>"
         fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
-        with patch("duckduckgo_mcp_server.server.TOOL_PREFIX", "web_"), patch.object(
+        with patch("duckduckgo_mcp_server.naming.TOOL_PREFIX", "web_"), patch.object(
             fetcher, "_fetch_httpx", new=AsyncMock(return_value=html)
         ):
             out = asyncio.run(
@@ -1243,13 +1231,13 @@ class TestReadableMarkdown(unittest.TestCase):
         self.assertRegex(md, r"Issue\s*\|\s*Urraca, Sancho")
 
     def test_falls_back_to_builtin_converter_when_readable_fails(self):
-        with patch("duckduckgo_mcp_server.server._readable_markdown", return_value=None):
+        with patch("duckduckgo_mcp_server.parsing._readable_markdown", return_value=None):
             md = _html_to_text(_ARTICLE_HTML, "markdown")
         self.assertIn("# Primary Title", md)
         self.assertIn("- First item", md)
 
     def test_returns_none_on_empty_extraction(self):
-        from duckduckgo_mcp_server.server import _readable_markdown
+        from duckduckgo_mcp_server.parsing import _readable_markdown
         self.assertIsNone(_readable_markdown(""))
 
 

@@ -17,6 +17,9 @@ uvx duckduckgo-mcp-server
 - **Web Search**: Search DuckDuckGo with advanced rate limiting and result formatting
 - **Content Fetching**: Retrieve and parse webpage content with intelligent text extraction
 - **Long URL Shortening**: Over-long result URLs become short `ref://` tokens that `fetch_content` accepts directly, saving context
+- **Search Inside a Page**: `grep_content` finds a term in a long page and returns snippets with offsets, reusing the fetch cache
+- **Readable Markdown**: `parse_mode=markdown` extracts the main content with Readability and converts it with `markdownify` (tables and structure preserved)
+- **Guidance for Small Models**: truncated reads start with a notice naming the exact next `start_index`; repeated identical requests and out-of-range offsets are flagged
 - **Rate Limiting**: Built-in protection against rate limits for both search and content fetching
 - **Error Handling**: Comprehensive error handling and logging
 - **LLM-Friendly Output**: Results formatted specifically for large language model consumption
@@ -86,7 +89,8 @@ Add the following configuration:
 - `DDG_FETCH_HOST_RPM`: Optional per-host fetch cap (default: `0`, off). Set a positive number to enable.
 - `DDG_CACHE_TTL`: Seconds to keep a parsed page in the in-memory `fetch_content` cache (default: `300`). Paginated reads of the same URL reuse one download. Set `0` to disable.
 - `DDG_CACHE_MAX_ENTRIES`: Maximum pages kept in that cache (default: `64`). Least-recently-used eviction. Set `0` to disable.
-- `DDG_PARSE_MODE`: Default `fetch_content` extractor (`text`, `main`, or `markdown`). Default is `text` (historical flattened page). Per-call `parse_mode` overrides this.
+- `DDG_PARSE_MODE`: Default `fetch_content` extractor (`text`, `main`, or `markdown`). Default is `text` (historical flattened page). Per-call `parse_mode` overrides this. `markdown` uses `readabilipy` + `markdownify` (Node.js on `PATH` gives the best extraction) and falls back to a built-in converter if they cannot extract anything.
+- `DDG_TOOL_PREFIX`: Prefix some MCP hosts add to tool names (for example `web_` when llama.cpp's `llama-server` runs this server under the name `web`, which exposes `web_fetch_content`). Tool names mentioned in tool descriptions and result notices use it, so models call tools that exist. Default: empty.
 - `DDG_REF_URL_THRESHOLD`: Search-result URLs longer than this many characters are replaced with short `ref://<id>` tokens (default: `120`). Set `0` to always show full URLs. Also `--ref-url-threshold`.
 
 3. Restart Claude Desktop
@@ -227,7 +231,27 @@ uv run python -m pytest src/duckduckgo_mcp_server/test_server.py -v
 
 # Run only e2e tests
 uv run python -m pytest src/duckduckgo_mcp_server/test_e2e.py -v
+
+# Lint (matches CI)
+uv run ruff check .
 ```
+
+#### Code layout
+
+`server.py` holds only the MCP tool definitions and the `main()` entry point; everything else lives in focused modules under `src/duckduckgo_mcp_server/`:
+
+| Module | Responsibility |
+|---|---|
+| `server.py` | `MCPServer`, the `search` / `fetch_content` / `grep_content` / `expand_link` tools, module-level `searcher` and `fetcher` |
+| `cli.py`, `cli_args.py` | Argument definitions and startup (applies flags, picks the transport) |
+| `http_app.py` | Combined SSE / Streamable HTTP ASGI app |
+| `config.py` | Environment variables, SSL and transport-security helpers |
+| `search.py`, `search_types.py` | DuckDuckGo HTML search, block detection, result formatting; `SearchResult` and SafeSearch |
+| `fetcher.py` | `WebContentFetcher`: fetch, paginate, cache, notices, `grep_content` |
+| `parsing.py` | HTML to text / main / markdown extraction |
+| `security.py` | SSRF guard and redirect limits |
+| `cache.py`, `links.py`, `ratelimit.py` | TTL/LRU cache, `ref://` tokens, rate limiters |
+| `backends.py`, `naming.py` | Backend helpers; `DDG_TOOL_PREFIX` handling |
 
 ## Available Tools
 

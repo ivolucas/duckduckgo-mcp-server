@@ -278,7 +278,7 @@ wheels = [
 
 [[package]]
 name = "duckduckgo-mcp-server"
-version = "0.9.0"
+version = "0.9.1"
 source = { editable = "." }
 dependencies = [
     { name = "beautifulsoup4" },

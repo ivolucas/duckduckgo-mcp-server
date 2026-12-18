@@ -10,6 +10,7 @@ import pytest
 from mcp.client import Client
 
 import duckduckgo_mcp_server.server as ddg_server
+from duckduckgo_mcp_server.links import links
 from duckduckgo_mcp_server.server import mcp as mcp_app
 
 
@@ -166,7 +167,7 @@ async def test_search_tool_handles_errors():
 @pytest.mark.asyncio
 async def test_expand_link_tool_round_trips_ref_token():
     long_url = "https://example.com/" + "segment/" * 20 + "?q=1"
-    token = ddg_server.links.shorten(long_url)
+    token = links.shorten(long_url)
 
     async with Client(mcp_app) as client:
         result = await client.call_tool("expand_link", {"token": token})
@@ -180,7 +181,7 @@ async def test_expand_link_tool_round_trips_ref_token():
 async def test_fetch_content_tool_accepts_ref_token(local_http_server, allow_private_fetches):
     html = "<html><body><h1>Via Token</h1></body></html>"
     url = local_http_server(html) + "/" + "p/" * 70
-    token = ddg_server.links.shorten(url)
+    token = links.shorten(url)
 
     async with Client(mcp_app) as client:
         result = await client.call_tool("fetch_content", {"url": token})
