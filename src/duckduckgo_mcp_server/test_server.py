@@ -1141,6 +1141,54 @@ class TestGrepContent(unittest.TestCase):
             self.assertIn("timed out", self._grep(on))
 
 
+class TestFetchGuidanceNotices(unittest.TestCase):
+    HTML = "<html><body><p>" + "word " * 100 + "</p></body></html>"
+
+    def _fetch(self, fetcher, start, length):
+        return asyncio.run(
+            fetcher.fetch_and_parse("https://example.com/p", DummyCtx(), start_index=start, max_length=length)
+        )
+
+    def test_truncation_notice_is_first_and_names_next_index(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            out = self._fetch(fetcher, 0, 100)
+        self.assertTrue(out.startswith("[Page truncated: showing characters 0-100 of "))
+        self.assertIn("start_index=100", out.split("\n\n")[0])
+        self.assertIn("grep_content", out.split("\n\n")[0])
+
+    def test_complete_page_has_no_truncation_notice(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            out = self._fetch(fetcher, 0, 8000)
+        self.assertNotIn("[Page truncated", out)
+        self.assertNotIn("[Repeat request", out)
+
+    def test_identical_repeat_request_is_flagged_but_next_range_is_not(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            first = self._fetch(fetcher, 0, 100)
+            repeat = self._fetch(fetcher, 0, 100)
+            nxt = self._fetch(fetcher, 100, 100)
+        self.assertNotIn("[Repeat request", first)
+        self.assertTrue(repeat.startswith("[Repeat request"))
+        self.assertIn("start_index=100", repeat.split("\n")[0])
+        self.assertNotIn("[Repeat request", nxt)
+
+    def test_start_index_past_end_is_explained(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            out = self._fetch(fetcher, 99999, 100)
+        self.assertIn("is past the end of the page", out)
+
+    def test_grep_does_not_pollute_repeat_tracking(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            asyncio.run(fetcher.grep_content("https://example.com/p", "word", DummyCtx()))
+            out = self._fetch(fetcher, 0, 100)
+        self.assertNotIn("[Repeat request", out)
+
+
 class TestWebContentFetcherErrors(unittest.TestCase):
     def test_fetch_returns_error_on_timeout(self):
         for backend in _FETCH_BACKENDS_FOR_TESTING:
