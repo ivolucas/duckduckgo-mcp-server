@@ -616,10 +616,10 @@ class DuckDuckGoSearcher:
         # Let curl_cffi supply the impersonated browser headers for a consistent
         # Chrome fingerprint; we only send the search form fields.
         async with AsyncSession(impersonate="chrome131", verify=self.ssl_verify) as client:
-            response = await client.post(self.BASE_URL, data=data, timeout=30.0)
+            response = await client.get(self.BASE_URL, params=data, timeout=30.0)
             if getattr(response, "status_code", None) == 429:
                 await _sleep_retry_after(getattr(response, "headers", None))
-                response = await client.post(self.BASE_URL, data=data, timeout=30.0)
+                response = await client.get(self.BASE_URL, params=data, timeout=30.0)
             response.raise_for_status()
             return response.text
 
