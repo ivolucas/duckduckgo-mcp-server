@@ -1112,15 +1112,27 @@ class TestGrepContent(unittest.TestCase):
         self.assertIn("1 match(es)", out)
         self.assertIn("No matches", none)
 
-    def test_literal_by_default_regex_opt_in_and_bad_regex(self):
+    def test_regex_syntax_falls_back_and_bad_regex_errors(self):
         fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
         with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
-            literal = self._grep(fetcher, pattern="ne+dle")
-            rx = self._grep(fetcher, pattern="ne+dle", regex=True, context=5)
+            alt = self._grep(fetcher, pattern="needle|absent", context=5)
+            explicit = self._grep(fetcher, pattern="ne+dle", regex=True, context=5)
+            plain = self._grep(fetcher, pattern="absent")
             bad = self._grep(fetcher, pattern="(", regex=True)
-        self.assertIn("No matches", literal)
-        self.assertIn("2 match(es)", rx)
+        self.assertIn("2 match(es)", alt)
+        self.assertIn("used as a regular expression", alt)
+        self.assertIn("2 match(es)", explicit)
+        self.assertNotIn("used as a regular expression", explicit)
+        self.assertIn("No matches", plain)
+        self.assertIn("regex=true", plain)
+        self.assertIn("The page text begins:", plain)
         self.assertIn("invalid regex", bad)
+
+    def test_literal_matching_is_whitespace_flexible(self):
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch.object(fetcher, "_fetch_httpx", new=AsyncMock(return_value=self.HTML)):
+            out = self._grep(fetcher, pattern="needle    is   here", context=5)
+        self.assertIn("1 match(es)", out)
 
     def test_nearby_matches_merge_and_max_matches_limits_snippets(self):
         html = "<html><body><p>" + "a b " * 5 + "hit " + "c d " * 5 + "hit " + "e f " * 400 + "hit</p></body></html>"

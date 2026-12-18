@@ -1236,9 +1236,15 @@ class WebContentFetcher:
             url = resolved
         effective_mode = (parse_mode if parse_mode is not None else self.default_parse_mode).lower()
 
+        words = pattern.split()
+        if not words:
+            return "Error: pattern must not be empty."
         flags = 0 if case_sensitive else re.IGNORECASE
         try:
-            rx = re.compile(pattern if regex else re.escape(pattern), flags)
+            # Literal mode ignores differences in whitespace between words.
+            rx = re.compile(
+                pattern if regex else r"\s+".join(re.escape(w) for w in words), flags
+            )
         except re.error as e:
             return f"Error: invalid regex ({e})"
         context = max(0, min(int(context), 1000))
@@ -1255,25 +1261,43 @@ class WebContentFetcher:
         if text is None:
             return result  # fetch_and_parse reported an error
 
-        total = 0
-        windows: list = []  # [start, end, matches_in_window]
-        for m in rx.finditer(text):
-            if m.end() == m.start():
-                continue
-            total += 1
-            start = max(0, m.start() - context)
-            end = min(len(text), m.end() + context)
-            if windows and start <= windows[-1][1]:
-                windows[-1][1] = max(windows[-1][1], end)
-                windows[-1][2] += 1
-            elif len(windows) < max_matches:
-                windows.append([start, end, 1])
+        def scan(compiled):
+            total = 0
+            windows: list = []  # [start, end, matches_in_window]
+            for m in compiled.finditer(text):
+                if m.end() == m.start():
+                    continue
+                total += 1
+                start = max(0, m.start() - context)
+                end = min(len(text), m.end() + context)
+                if windows and start <= windows[-1][1]:
+                    windows[-1][1] = max(windows[-1][1], end)
+                    windows[-1][2] += 1
+                elif len(windows) < max_matches:
+                    windows.append([start, end, 1])
+            return total, windows
+
+        total, windows = scan(rx)
+        note = ""
+        if total == 0 and not regex and re.search(r"[|\\\[\]()^$+?*]", pattern):
+            # Models often send regex syntax (a|b, \d+) without setting regex=true.
+            try:
+                total, windows = scan(re.compile(pattern, flags))
+                if total:
+                    note = " (the literal text was not found, so the pattern was used as a regular expression)"
+            except re.error:
+                pass
 
         if total == 0:
-            return f"No matches for {pattern!r} in {len(text)} characters of page text."
+            return (
+                f"No matches for {pattern!r} in {len(text)} characters of page text. "
+                f"Matching is {'case-sensitive' if case_sensitive else 'case-insensitive'} "
+                "and whitespace-flexible; use regex=true for patterns like a|b. "
+                f"The page text begins: {text[:200]!r}"
+            )
 
         parts = [
-            f"{total} match(es) for {pattern!r} in {len(text)} characters; "
+            f"{total} match(es) for {pattern!r}{note} in {len(text)} characters; "
             f"showing {len(windows)} snippet(s). Use fetch_content with "
             "start_index set to a snippet's start offset to read more around it."
         ]
@@ -1488,8 +1512,8 @@ async def grep_content(
 
     Args:
         url: Page URL, or a ref://<id> token.
-        pattern: Text to find (literal unless regex is true).
-        regex: Treat pattern as a regular expression (default false).
+        pattern: Text to find; whitespace-flexible. Regex syntax such as a|b is also accepted when the literal text is not found.
+        regex: Force pattern to be a regular expression (default false).
         case_sensitive: Match case exactly (default false).
         context: Characters around each match (default 150, max 1000).
         max_matches: Maximum snippets (default 10, max 50).
