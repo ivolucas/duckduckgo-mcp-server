@@ -1201,6 +1201,34 @@ class TestFetchGuidanceNotices(unittest.TestCase):
         self.assertNotIn("[Repeat request", out)
 
 
+class TestToolPrefix(unittest.TestCase):
+    def test_pf_prefixes_tool_names_once(self):
+        with patch("duckduckgo_mcp_server.server.TOOL_PREFIX", "web_"):
+            from duckduckgo_mcp_server.server import _pf
+            out = _pf("call fetch_content or grep_content; web_expand_link, expand_link.")
+        self.assertEqual(
+            out, "call web_fetch_content or web_grep_content; web_expand_link, web_expand_link."
+        )
+
+    def test_pf_is_noop_without_prefix(self):
+        with patch("duckduckgo_mcp_server.server.TOOL_PREFIX", ""):
+            from duckduckgo_mcp_server.server import _pf
+            self.assertEqual(_pf("use grep_content"), "use grep_content")
+
+    def test_notices_use_prefixed_names(self):
+        html = "<html><body><p>" + "word " * 100 + "</p></body></html>"
+        fetcher = WebContentFetcher(backend="httpx", allow_private_urls=True)
+        with patch("duckduckgo_mcp_server.server.TOOL_PREFIX", "web_"), patch.object(
+            fetcher, "_fetch_httpx", new=AsyncMock(return_value=html)
+        ):
+            out = asyncio.run(
+                fetcher.fetch_and_parse("https://example.com/p", DummyCtx(), max_length=100)
+            )
+        first = out.split("\n\n")[0]
+        self.assertIn("web_fetch_content", first)
+        self.assertIn("web_grep_content", first)
+
+
 class TestWebContentFetcherErrors(unittest.TestCase):
     def test_fetch_returns_error_on_timeout(self):
         for backend in _FETCH_BACKENDS_FOR_TESTING:
